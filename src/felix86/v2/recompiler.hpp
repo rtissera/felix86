@@ -653,6 +653,9 @@ struct Recompiler {
     void emitEmbedHookCheck(u64 block_rip);
     void embedSetRipreg(u64 rip);
     void embedCallSysop(u32 kind, u32 length);
+    // reduced x87 with embed's single precision on: a result rounds to
+    // single while FCW.PC selects it
+    void x87RoundPC(biscuit::FPR value);
 
     void callSyscallThunk() {
         ASSERT(ScratchAllocator::isScratch(t4));

@@ -105,4 +105,9 @@ struct Signals {
     static int sigprocmask(ThreadState* state, int how, sigset_t* new_set, sigset_t* old_set);
 
     static int sigaltstack(ThreadState* state, stack_t* new_ss, stack_t* old_ss, int flags);
+
+    // embed.h: a host fault in translated code taken as a guest exception
+    static bool embedFaultFrame(ThreadState* state, ucontext_t* uctx);
+    static void embedFaultResume(ThreadState* state, ucontext_t* uctx);
+    static u64 embedGuestRip(ThreadState* state, u64 host_pc);
 };

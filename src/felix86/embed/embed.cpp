@@ -1,12 +1,16 @@
 // felix86 embedded as a system emulator's guest CPU (embed.h)
 #include "felix86/embed/embed.h"
+#include <atomic>
 #include <cstdio>
+#include <cstring>
 #include "biscuit/cpuinfo.hpp"
 #include "felix86/common/config.hpp"
 #include "felix86/common/global.hpp"
 #include "felix86/common/state.hpp"
 #include "felix86/common/utility.hpp"
+#include "felix86/common/xsave.hpp"
 #include "felix86/hle/mmap.hpp"
+#include "felix86/hle/signals.hpp"
 #include "felix86/v2/handlers.hpp"
 #include "felix86/v2/recompiler.hpp"
 
@@ -14,6 +18,7 @@ bool g_embed = false;
 
 static F86eConfig s_config;
 static uint64_t s_tsc_ratio_q32;
+static std::atomic<bool> s_x87_single;
 
 // rdtime's frequency: hwprobe (Linux 6.11), else the device tree's
 static u64 timebase_frequency() {
@@ -119,6 +124,115 @@ void f86e_clear_interrupt(F86eCpu* cpu) {
     __atomic_store_n(&S(cpu)->embed_irq, 0, __ATOMIC_RELEASE);
 }
 
+void f86e_fxsave(const F86eCpu* cpu, void* area) {
+    const UserContext& ctx = S(cpu)->ctx;
+    memset(area, 0, sizeof(fxsave_frame));
+    fxsave_frame* data = (fxsave_frame*)area;
+    const bool mmx = ctx.x87_state != x87State::x87;
+    for (int i = 0; i < 8; i++) {
+        const Float80& st = ctx.st[(ctx.fpu_top + i) & 7]; // the image's ST(i)
+        if (!g_config.reduced_precision) {
+            memcpy(data->st[i].st, &st, sizeof(Float80));
+        } else if (mmx) {
+            const u16 ones = 0xFFFF; // as an MMX write leaves the exponent
+            memcpy(&data->st[i].st[0], &st.significand, 8);
+            memcpy(&data->st[i].st[8], &ones, 2);
+        } else {
+            double f64;
+            memcpy(&f64, &st.significand, 8);
+            const Float80 f80 = f64_to_80(f64);
+            memcpy(data->st[i].st, &f80, sizeof(Float80));
+        }
+    }
+    data->fcw = ctx.fpu_cw;
+    data->fsw = (u16)((ctx.fpu_top << 11) | (ctx.fpu_sw & ~(7 << 11)));
+    data->ftw = ctx.fpu_tw;
+    data->fip = (u32)ctx.fpu_ip;
+    data->mxcsr = ctx.mxcsr;
+    data->mxcsr_mask = 0xFFFF;
+    for (int i = 0; i < 8; i++) {
+        data->xmms[i] = ctx.xmm[i];
+    }
+    if (g_config.reduced_precision && mmx) {
+        ((u8*)area)[F86E_FX_MMX_MARK] = 1;
+    }
+}
+
+void f86e_fxrstor(F86eCpu* cpu, const void* area) {
+    UserContext& ctx = S(cpu)->ctx;
+    const fxsave_frame* data = (const fxsave_frame*)area;
+    const bool mmx = g_config.reduced_precision && ((const u8*)area)[F86E_FX_MMX_MARK];
+    ctx.fpu_cw = data->fcw;
+    ctx.fpu_sw = data->fsw;
+    ctx.fpu_top = (data->fsw >> 11) & 7;
+    ctx.fpu_tw = data->ftw;
+    ctx.fpu_ip = (u32)data->fip;
+    for (int i = 0; i < 8; i++) {
+        Float80& st = ctx.st[(ctx.fpu_top + i) & 7];
+        if (!g_config.reduced_precision) {
+            memcpy(&st, data->st[i].st, sizeof(Float80));
+        } else if (mmx) {
+            memcpy(&st.significand, &data->st[i].st[0], 8);
+        } else {
+            Float80 f80;
+            memcpy(&f80, data->st[i].st, sizeof(Float80));
+            const double f64 = f80_to_64(&f80);
+            memcpy(&st.significand, &f64, 8);
+        }
+    }
+    ctx.x87_state = mmx ? x87State::MMX : x87State::x87;
+    ctx.rmode_x87 = rounding_mode(x86RoundingMode((ctx.fpu_cw >> 10) & 3));
+    ctx.mxcsr = data->mxcsr;
+    ctx.rmode_sse = rounding_mode(x86RoundingMode((ctx.mxcsr >> 13) & 3));
+    for (int i = 0; i < 8; i++) {
+        ctx.xmm[i].data[0] = data->xmms[i].val[0];
+        ctx.xmm[i].data[1] = data->xmms[i].val[1];
+    }
+}
+
+static u64* seg_selector(UserContext& ctx, int seg, u64** base) {
+    switch (seg) {
+    case F86E_ES:
+        *base = &ctx.esbase;
+        return &ctx.es;
+    case F86E_CS:
+        *base = &ctx.csbase;
+        return &ctx.cs;
+    case F86E_SS:
+        *base = &ctx.ssbase;
+        return &ctx.ss;
+    case F86E_DS:
+        *base = &ctx.dsbase;
+        return &ctx.ds;
+    case F86E_FS:
+        *base = &ctx.fsbase;
+        return &ctx.fs;
+    default:
+        *base = &ctx.gsbase;
+        return &ctx.gs;
+    }
+}
+
+uint16_t f86e_seg(const F86eCpu* cpu, int seg) {
+    u64* base;
+    return (uint16_t)*seg_selector(const_cast<UserContext&>(S(cpu)->ctx), seg, &base);
+}
+
+uint32_t f86e_seg_base(const F86eCpu* cpu, int seg) {
+    u64* base;
+    seg_selector(const_cast<UserContext&>(S(cpu)->ctx), seg, &base);
+    return (uint32_t)*base;
+}
+
+void f86e_set_seg(F86eCpu* cpu, int seg, uint16_t selector, uint32_t base) {
+    u64* b;
+    u64* sel = seg_selector(S(cpu)->ctx, seg, &b);
+    if (seg != F86E_CS) { // felix86's CS stays its 32-bit user one: its mode
+        *sel = selector;
+    }
+    *b = base;
+}
+
 void f86e_bypass_hook(F86eCpu* cpu) {
     S(cpu)->embed_hook_bypass = (uint32_t)S(cpu)->ctx.rip;
 }
@@ -147,6 +261,40 @@ bool f86e_hooked(uint64_t rip) {
 
 uint64_t f86e_tsc_ratio_q32() {
     return s_tsc_ratio_q32;
+}
+
+bool f86e_fault_frame(F86eCpu* cpu, void* ucontext) {
+    return Signals::embedFaultFrame(S(cpu), (ucontext_t*)ucontext);
+}
+
+void f86e_fault_resume(F86eCpu* cpu, void* ucontext) {
+    Signals::embedFaultResume(S(cpu), (ucontext_t*)ucontext);
+}
+
+uint32_t f86e_guest_eip_at(F86eCpu* cpu, uintptr_t host_pc) {
+    return (uint32_t)Signals::embedGuestRip(S(cpu), host_pc);
+}
+
+bool f86e_x87_single_check(F86eCpu* cpu) {
+    if (!s_config.x87_reduced || s_x87_single.load(std::memory_order_relaxed) || (S(cpu)->ctx.fpu_cw & 0x300)) {
+        return false;
+    }
+    f86e_x87_single_restore();
+    return true;
+}
+
+bool f86e_x87_single(void) {
+    return s_x87_single.load(std::memory_order_relaxed);
+}
+
+void f86e_x87_single_restore(void) {
+    if (s_config.x87_reduced && !s_x87_single.exchange(true)) {
+        f86e_invalidate(0, 0);
+    }
+}
+
+bool f86e_x87_single_on() {
+    return s_x87_single.load(std::memory_order_relaxed);
 }
 
 void f86e_invalidate(uint32_t va, uint32_t len) {

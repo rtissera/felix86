@@ -13845,6 +13845,9 @@ static void OP(void (Assembler::*func)(FPR, FPR, FPR, Precision, RMode), Recompi
         (as.*func)(lhs, rhs, lhs, prec, RMode::DYN);
         result = lhs;
     }
+    if (prec != Precision::S) {
+        rec.x87RoundPC(result);
+    }
     rec.setST(result_operand, result, prec == Precision::S);
 
     if (pop) {
@@ -13874,6 +13877,7 @@ FAST_HANDLE(FIDIV) {
     as.FCVT_D_W(scratch, integer);
     as.FDIV_D(result, st0, scratch);
 
+    rec.x87RoundPC(result);
     rec.setST(0, result);
 }
 
@@ -13899,6 +13903,7 @@ FAST_HANDLE(FIDIVR) {
     as.FCVT_D_W(scratch, integer);
     as.FDIV_D(result, scratch, st0);
 
+    rec.x87RoundPC(result);
     rec.setST(0, result);
 }
 
@@ -13924,6 +13929,7 @@ FAST_HANDLE(FIMUL) {
     as.FCVT_D_W(scratch, integer);
     as.FMUL_D(result, st0, scratch);
 
+    rec.x87RoundPC(result);
     rec.setST(0, result);
 }
 
@@ -13985,6 +13991,7 @@ FAST_HANDLE(FIADD) {
     as.FCVT_D_W(scratch, integer);
     as.FADD_D(result, st0, scratch);
 
+    rec.x87RoundPC(result);
     rec.setST(0, result);
 }
 
@@ -14010,6 +14017,7 @@ FAST_HANDLE(FISUB) {
     as.FCVT_D_W(scratch, integer);
     as.FSUB_D(result, st0, scratch);
 
+    rec.x87RoundPC(result);
     rec.setST(0, result);
 }
 
@@ -14035,12 +14043,14 @@ FAST_HANDLE(FISUBR) {
     as.FCVT_D_W(scratch, integer);
     as.FSUB_D(result, scratch, st0);
 
+    rec.x87RoundPC(result);
     rec.setST(0, result);
 }
 
 FAST_HANDLE(FSQRT) {
     biscuit::FPR st0 = rec.getST(0);
     as.FSQRT_D(st0, st0);
+    rec.x87RoundPC(st0);
     rec.setST(0, st0);
 }
 

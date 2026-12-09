@@ -4383,3 +4383,21 @@ void Recompiler::emitEmbedInterruptCheck(u64 block_rip) {
     compile_state.block_state = saved_block_state;
     setCurrentRipregValue(saved_ripreg);
 }
+
+void Recompiler::x87RoundPC(biscuit::FPR value) {
+    if (!g_embed || !f86e_x87_single_on()) {
+        return;
+    }
+    // f64 then f32 rounding gives the f32 result for +-*/ and sqrt
+    biscuit::GPR cw = scratch();
+    biscuit::FPR single = scratchFPR();
+    biscuit::Label keep;
+    as.LHU(cw, offsetof(ThreadState, ctx.fpu_cw), Allocations::threadStatePointer());
+    as.ANDI(cw, cw, 0x300);
+    as.BNEZ(cw, &keep);
+    as.FCVT_S_D(single, value);
+    as.FCVT_D_S(value, single);
+    as.Bind(&keep);
+    popScratchFPR();
+    popScratch();
+}

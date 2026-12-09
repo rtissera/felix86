@@ -2104,3 +2104,35 @@ int Signals::sigaltstack(ThreadState* state, stack_t* new_ss, stack_t* old_ss, i
 
     return 0;
 }
+
+bool Signals::embedFaultFrame(ThreadState* state, ucontext_t* uctx) {
+    const u64 pc = get_pc(uctx);
+    if (!state->recompiler->isInJitCode(pc)) {
+        return false;
+    }
+    BlockMetadata* block = get_block_metadata(state, pc);
+    if (!block) {
+        return false;
+    }
+    const u64 rip = get_actual_rip(state, *block, pc);
+    zext_dirty_upper_halves(state, *block, pc, uctx);
+    get_regs(uctx)[Allocations::RIP().Index()] = rip;
+    pull_registers_from_context(state, uctx);
+    return true;
+}
+
+void Signals::embedFaultResume(ThreadState* state, ucontext_t* uctx) {
+    // reloads the guest state from ThreadState, then runs from its RIP
+    set_pc(uctx, state->recompiler->getRestoreState());
+}
+
+u64 Signals::embedGuestRip(ThreadState* state, u64 host_pc) {
+    if (!state->recompiler->isInJitCode(host_pc)) {
+        return 0;
+    }
+    BlockMetadata* block = get_block_metadata(state, host_pc);
+    if (!block || get_instruction_index(state, *block, host_pc) >= block->count) {
+        return 0;
+    }
+    return get_actual_rip(state, *block, host_pc);
+}

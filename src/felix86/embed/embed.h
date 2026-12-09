@@ -103,6 +103,20 @@ void f86e_set_fs_base(F86eCpu* cpu, uint32_t base);
 void f86e_request_interrupt(F86eCpu* cpu);
 void f86e_clear_interrupt(F86eCpu* cpu);
 
+// The x87, MMX and SSE state as FXSAVE's 512-byte image (32-bit format:
+// XMM0-7), for savestates. With the reduced x87, a nonzero byte 464 (an area
+// FXSAVE leaves to software) marks registers that hold MMX values, not
+// x87 ones: f86e_fxrstor takes them back as they are.
+void f86e_fxsave(const F86eCpu* cpu, void* area);
+void f86e_fxrstor(F86eCpu* cpu, const void* area);
+enum { F86E_FX_MMX_MARK = 464 };
+
+// Segment registers: selectors, and the bases the translated code uses
+enum { F86E_ES, F86E_CS, F86E_SS, F86E_DS, F86E_FS, F86E_GS };
+uint16_t f86e_seg(const F86eCpu* cpu, int seg);
+void f86e_set_seg(F86eCpu* cpu, int seg, uint16_t selector, uint32_t base);
+uint32_t f86e_seg_base(const F86eCpu* cpu, int seg);
+
 // Inside an F86E_SYSOP_HOOK: the hooked instruction at EIP runs next time
 void f86e_bypass_hook(F86eCpu* cpu);
 
@@ -113,6 +127,26 @@ void f86e_cycle_offset_add(F86eCpu* cpu, uint64_t ticks);
 // The guest's count in rdtime ticks, and setting it (it goes on from there)
 uint64_t f86e_guest_cycles(const F86eCpu* cpu);
 void f86e_guest_cycles_set(F86eCpu* cpu, uint64_t ticks);
+
+// A host fault (ucontext a ucontext_t*) in translated code, taken as a guest
+// exception: true with the guest state at the faulting instruction (EIP is
+// that instruction), false when the host PC isn't in translated code. The
+// state may then be changed (an exception frame pushed, EIP at a handler);
+// f86e_fault_resume makes the guest run from it when the signal handler
+// returns.
+bool f86e_fault_frame(F86eCpu* cpu, void* ucontext);
+void f86e_fault_resume(F86eCpu* cpu, void* ucontext);
+// The guest EIP a host PC in translated code runs, or 0
+uint32_t f86e_guest_eip_at(F86eCpu* cpu, uintptr_t host_pc);
+
+// Reduced x87 (x87_reduced): call it after a system op that may have changed
+// FCW. The first time it selects single precision, results from then on
+// round to single while it does (translations are dropped to carry it);
+// true that once. Guests that never select it keep plain doubles.
+bool f86e_x87_single_check(F86eCpu* cpu);
+// Whether that happened, and turning it on again in a new run (a savestate's)
+bool f86e_x87_single(void);
+void f86e_x87_single_restore(void);
 
 // Drops the translations of [va, va + len) (len 0: everything)
 void f86e_invalidate(uint32_t va, uint32_t len);
@@ -128,6 +162,7 @@ uint32_t f86e_sysop_kind(const ZydisDecodedInstruction& instruction, const Zydis
 bool f86e_hooked(uint64_t rip);
 // RDTSC = (rdtime - offset) * this >> 32, 0 without F86eConfig::tsc_hz
 uint64_t f86e_tsc_ratio_q32();
+bool f86e_x87_single_on();
 
 extern bool g_embed;
 
