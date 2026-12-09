@@ -36,9 +36,32 @@ static u64 timebase_frequency() {
     return freq;
 }
 
+// The host program's gp (its __global_pointer$, the same on every thread).
+// Translated code keeps the ThreadState in gp: the host's callbacks run
+// with its own, as code linked with relaxation (the front end's) uses it.
+static u64 s_host_gp;
+
+namespace {
+struct HostGp {
+    u64 saved;
+    HostGp() {
+        asm volatile("mv %0, gp" : "=r"(saved));
+        asm volatile("mv gp, %0" : : "r"(s_host_gp));
+    }
+    ~HostGp() {
+        asm volatile("mv gp, %0" : : "r"(saved));
+    }
+};
+} // namespace
+
+uint64_t f86e_host_gp() {
+    return s_host_gp;
+}
+
 bool f86e_init(const F86eConfig* config) {
     s_config = *config;
     g_embed = true;
+    asm volatile("mv %0, gp" : "=r"(s_host_gp));
 
     // The core writes guest code from C (DMA, its HLE, patches): no write
     // protection of translated pages, the host invalidates instead
@@ -293,7 +316,11 @@ void f86e_guest_cycles_set(F86eCpu* cpu, uint64_t ticks) {
 }
 
 bool f86e_hooked(uint64_t rip) {
-    return s_config.hook_query && s_config.hook_query(s_config.user, (uint32_t)rip);
+    if (!s_config.hook_query) {
+        return false;
+    }
+    HostGp host_gp;
+    return s_config.hook_query(s_config.user, (uint32_t)rip);
 }
 
 uint64_t f86e_tsc_ratio_q32() {
@@ -346,6 +373,7 @@ void f86e_invalidate(uint32_t va, uint32_t len) {
 
 extern "C" void felix86_embed_sysop(ThreadState* state, uint64_t info) {
     const uint32_t kind = info & 0xFF, length = (info >> 8) & 0xFF;
+    HostGp host_gp;
     if (!s_config.sysop(s_config.user, reinterpret_cast<F86eCpu*>(state), kind, length)) {
         ERROR("felix86 embed: system op %u at %08x not handled", kind, (uint32_t)state->ctx.rip);
     }

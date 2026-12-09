@@ -101,6 +101,12 @@ uint32_t f86e_eflags(const F86eCpu* cpu);
 void f86e_set_eflags(F86eCpu* cpu, uint32_t eflags);
 void f86e_set_fs_base(F86eCpu* cpu, uint32_t base);
 
+// The host program's gp. Callbacks get it; a host signal handler that may
+// run on the CPU's thread (where translated code holds its state in gp) and
+// calls into code linked with relaxation loads it first (sigreturn puts
+// the interrupted value back).
+uint64_t f86e_host_gp(void);
+
 // From any thread: the CPU exits as F86E_SYSOP_INTERRUPT at its next block
 // entry and keeps doing so until f86e_clear_interrupt
 void f86e_request_interrupt(F86eCpu* cpu);
