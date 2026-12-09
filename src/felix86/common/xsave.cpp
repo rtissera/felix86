@@ -54,6 +54,13 @@ static u16 tw_8_to_16(const Float80* st, u8 tw) {
     return ret;
 }
 
+// With reduced precision a register holds a double's bits
+static Float80 f64_bits_to_80(u64 bits) {
+    double f64;
+    memcpy(&f64, &bits, sizeof(double));
+    return f64_to_80(f64);
+}
+
 void felix86_fsave_16(const UserContext& ctx, void* address) {
     bool is_mmx = (x87State)ctx.x87_state == x87State::MMX;
     fsave_frame_16* data = (fsave_frame_16*)address;
@@ -65,7 +72,7 @@ void felix86_fsave_16(const UserContext& ctx, void* address) {
                 memcpy(&data->st[i], &st.significand, sizeof(double));
                 memcpy(&data->st[i].exponent, &ones, sizeof(u16));
             } else {
-                Float80 f80 = f64_to_80(st.significand);
+                Float80 f80 = f64_bits_to_80(st.significand);
                 memcpy(&data->st[i], &f80, sizeof(Float80));
             }
         } else {
@@ -102,7 +109,7 @@ void felix86_fsave_32(const UserContext& ctx, void* address) {
                 memcpy(&data->st[i], &st, sizeof(double));
                 memcpy(&data->st[i].exponent, &ones, sizeof(u16));
             } else {
-                Float80 f80 = f64_to_80(st.significand);
+                Float80 f80 = f64_bits_to_80(st.significand);
                 memcpy(&data->st[i], &f80, sizeof(Float80));
             }
         } else {
@@ -194,7 +201,7 @@ void felix86_fxsave(const UserContext& ctx, void* address, bool save_x87, bool s
             const Float80& st = ctx.st[(ctx.fpu_top + i) & 0b111];
             if (g_config.reduced_precision) {
                 if (is_x87) {
-                    Float80 f80 = f64_to_80(st.significand);
+                    Float80 f80 = f64_bits_to_80(st.significand);
                     memcpy(&data->st[i].st[0], &f80, sizeof(Float80));
                 } else {
                     if (!is_mmx) {
