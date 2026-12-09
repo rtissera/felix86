@@ -67,9 +67,20 @@ typedef struct F86eConfig {
     void* user;
     // x87: 0 = 80-bit (softfloat), 1 = 64-bit floats
     int x87_reduced;
+    // Hooked guest addresses, asked at translation time (optional): the CPU
+    // exits there as F86E_SYSOP_HOOK. Answers must stay put for translated
+    // code (f86e_invalidate when they change).
+    bool (*hook_query)(void* user, uint32_t eip);
+    // RDTSC's frequency in Hz (0: felix86's own scaling of rdtime). With one,
+    // RDTSC counts from rdtime less the ticks f86e_cycle_offset_add left out.
+    uint64_t tsc_hz;
+    // rdtime's frequency in Hz (0: the kernel's, from hwprobe or the device
+    // tree)
+    uint64_t timebase_hz;
 } F86eConfig;
 
-// Once per process, before any CPU. False: the host lacks rv64gv_zba_zbb_zbs.
+// Once per process, before any CPU. False: the host lacks rv64gv_zba_zbb_zbs,
+// or tsc_hz was given and rdtime's frequency is unknown.
 bool f86e_init(const F86eConfig* config);
 
 // A CPU for the calling thread (felix86 keeps its state pointer in gp: the
@@ -92,6 +103,17 @@ void f86e_set_fs_base(F86eCpu* cpu, uint32_t base);
 void f86e_request_interrupt(F86eCpu* cpu);
 void f86e_clear_interrupt(F86eCpu* cpu);
 
+// Inside an F86E_SYSOP_HOOK: the hooked instruction at EIP runs next time
+void f86e_bypass_hook(F86eCpu* cpu);
+
+// The host's rdtime counter
+uint64_t f86e_host_cycles(void);
+// RDTSC leaves out ticks more rdtime ticks (the time the emulation was paused)
+void f86e_cycle_offset_add(F86eCpu* cpu, uint64_t ticks);
+// The guest's count in rdtime ticks, and setting it (it goes on from there)
+uint64_t f86e_guest_cycles(const F86eCpu* cpu);
+void f86e_guest_cycles_set(F86eCpu* cpu, uint64_t ticks);
+
 // Drops the translations of [va, va + len) (len 0: everything)
 void f86e_invalidate(uint32_t va, uint32_t len);
 
@@ -102,6 +124,10 @@ void f86e_invalidate(uint32_t va, uint32_t len);
 
 // compile time: the system op an instruction is, 0 if none
 uint32_t f86e_sysop_kind(const ZydisDecodedInstruction& instruction, const ZydisDecodedOperand* operands, bool implemented);
+
+bool f86e_hooked(uint64_t rip);
+// RDTSC = (rdtime - offset) * this >> 32, 0 without F86eConfig::tsc_hz
+uint64_t f86e_tsc_ratio_q32();
 
 extern bool g_embed;
 

@@ -291,6 +291,8 @@ struct ThreadState {
     bool pending_cache_clear{};
     bool sigreturned{};
     u8 embed_irq{}; // embed.h: an interrupt requested, tested at block entry
+    u32 embed_hook_bypass{}; // embed.h: the hooked EIP to run once instead of exiting
+    u64 embed_tsc_offset{};  // embed.h: rdtime ticks RDTSC leaves out
     SingleStepMode single_step_mode = SingleStepMode::None;
 
     u32 robust_list{};
@@ -582,3 +584,5 @@ struct ThreadState {
 
 static_assert(offsetof(ThreadState, unaligned_atomics_counter) < 2048);
 static_assert(offsetof(ThreadState, embed_irq) < 2048);
+static_assert(offsetof(ThreadState, embed_hook_bypass) < 2048);
+static_assert(offsetof(ThreadState, embed_tsc_offset) < 2048);

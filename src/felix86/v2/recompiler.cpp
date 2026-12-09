@@ -689,6 +689,9 @@ SequenceResult Recompiler::compileSequence(bool mode32, u64 rip, u64* protect_en
     insertSafepoint();
     if (g_embed) {
         emitEmbedInterruptCheck(start_rip);
+        if (f86e_hooked(start_rip)) {
+            emitEmbedHookCheck(start_rip);
+        }
     }
 
     Label expected_bytes;
@@ -2532,6 +2535,12 @@ bool Recompiler::scanAhead(u64 rip) {
             break;
         }
 
+        if (g_embed && !compile_state.instructions.empty() && f86e_hooked(rip)) {
+            // a hooked instruction starts a block, where it is checked
+            compile_state.block_big = true;
+            break;
+        }
+
         if (side_exit_count > 0 && ((rip & ~0xFFFull) != start_page || rip + ZYDIS_MAX_INSTRUCTION_LENGTH > start_page + 0x1000)) {
             // We don't want to speculatively compile into the next page, that gets into headaches because the protections
             // may be different and we don't really wanna have to worry about that or have to check
@@ -4333,6 +4342,29 @@ void Recompiler::emitEmbedSysop(u32 kind, u64 rip, u32 length) {
         return;
     }
     embedCallSysop(kind, length);
+}
+
+void Recompiler::emitEmbedHookCheck(u64 block_rip) {
+    // exits unless the host let this one through (f86e_bypass_hook), which
+    // works once
+    const auto saved_block_state = compile_state.block_state;
+    const u64 saved_ripreg = getCurrentRipregValue();
+    biscuit::GPR bypass = scratch();
+    biscuit::GPR expected = scratch();
+    biscuit::Label exit, run;
+    as.LWU(bypass, offsetof(ThreadState, embed_hook_bypass), Allocations::threadStatePointer());
+    as.LI(expected, (u32)block_rip);
+    as.BNE(bypass, expected, &exit);
+    as.SW(x0, offsetof(ThreadState, embed_hook_bypass), Allocations::threadStatePointer());
+    as.J(&run);
+    as.Bind(&exit);
+    popScratch();
+    popScratch();
+    embedSetRipreg(block_rip);
+    embedCallSysop(F86E_SYSOP_HOOK, 0);
+    as.Bind(&run);
+    compile_state.block_state = saved_block_state;
+    setCurrentRipregValue(saved_ripreg);
 }
 
 void Recompiler::emitEmbedInterruptCheck(u64 block_rip) {

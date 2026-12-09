@@ -1,9 +1,11 @@
 // felix86 embedded as a system emulator's guest CPU (embed.h)
 #include "felix86/embed/embed.h"
+#include <cstdio>
 #include "biscuit/cpuinfo.hpp"
 #include "felix86/common/config.hpp"
 #include "felix86/common/global.hpp"
 #include "felix86/common/state.hpp"
+#include "felix86/common/utility.hpp"
 #include "felix86/hle/mmap.hpp"
 #include "felix86/v2/handlers.hpp"
 #include "felix86/v2/recompiler.hpp"
@@ -11,6 +13,23 @@
 bool g_embed = false;
 
 static F86eConfig s_config;
+static uint64_t s_tsc_ratio_q32;
+
+// rdtime's frequency: hwprobe (Linux 6.11), else the device tree's
+static u64 timebase_frequency() {
+    u64 freq = rdtime_frequency();
+    if (freq == 0) {
+        FILE* f = fopen("/proc/device-tree/cpus/timebase-frequency", "rb");
+        if (f) {
+            u8 be[4];
+            if (fread(be, 1, 4, f) == 4) {
+                freq = (u32)be[0] << 24 | (u32)be[1] << 16 | (u32)be[2] << 8 | be[3];
+            }
+            fclose(f);
+        }
+    }
+    return freq;
+}
 
 bool f86e_init(const F86eConfig* config) {
     s_config = *config;
@@ -29,6 +48,14 @@ bool f86e_init(const F86eConfig* config) {
     Extensions::VLEN = cpuinfo.GetVlenb() * 8;
     if (!(Extensions::G && Extensions::V && Extensions::Zba && Extensions::Zbb && Extensions::Zbs)) {
         return false;
+    }
+
+    if (config->tsc_hz) {
+        const u64 freq = config->timebase_hz ? config->timebase_hz : timebase_frequency();
+        if (freq == 0) {
+            return false;
+        }
+        s_tsc_ratio_q32 = (u64)(((unsigned __int128)config->tsc_hz << 32) / freq);
     }
 
     Handlers::initialize();
@@ -90,6 +117,36 @@ void f86e_request_interrupt(F86eCpu* cpu) {
 
 void f86e_clear_interrupt(F86eCpu* cpu) {
     __atomic_store_n(&S(cpu)->embed_irq, 0, __ATOMIC_RELEASE);
+}
+
+void f86e_bypass_hook(F86eCpu* cpu) {
+    S(cpu)->embed_hook_bypass = (uint32_t)S(cpu)->ctx.rip;
+}
+
+uint64_t f86e_host_cycles(void) {
+    uint64_t t;
+    asm volatile("rdtime %0" : "=r"(t));
+    return t;
+}
+
+void f86e_cycle_offset_add(F86eCpu* cpu, uint64_t ticks) {
+    S(cpu)->embed_tsc_offset += ticks;
+}
+
+uint64_t f86e_guest_cycles(const F86eCpu* cpu) {
+    return f86e_host_cycles() - S(cpu)->embed_tsc_offset;
+}
+
+void f86e_guest_cycles_set(F86eCpu* cpu, uint64_t ticks) {
+    S(cpu)->embed_tsc_offset = f86e_host_cycles() - ticks;
+}
+
+bool f86e_hooked(uint64_t rip) {
+    return s_config.hook_query && s_config.hook_query(s_config.user, (uint32_t)rip);
+}
+
+uint64_t f86e_tsc_ratio_q32() {
+    return s_tsc_ratio_q32;
 }
 
 void f86e_invalidate(uint32_t va, uint32_t len) {

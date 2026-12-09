@@ -20,6 +20,7 @@
 #include "felix86/hle/thunks.hpp"
 #include "felix86/v2/common_emit.hpp"
 #include "felix86/v2/handlers.hpp"
+#include "felix86/embed/embed.h"
 #include "felix86/v2/recompiler.hpp"
 
 #define MODE32 (rec.isMode32())
@@ -5831,7 +5832,21 @@ FAST_HANDLE(MOVDQU) {
 FAST_HANDLE(RDTSC) {
     biscuit::GPR tsc = rec.scratch();
     as.RDTIME(tsc);
-    if (g_config.rdtsc_scaling) {
+    if (g_embed && f86e_tsc_ratio_q32()) {
+        // the host's guest clock: (rdtime - paused ticks) * ratio >> 32
+        biscuit::GPR tmp = rec.scratch();
+        biscuit::GPR hi = rec.scratch();
+        as.LD(tmp, offsetof(ThreadState, embed_tsc_offset), Allocations::threadStatePointer());
+        as.SUB(tsc, tsc, tmp);
+        as.LI(tmp, f86e_tsc_ratio_q32());
+        as.MULHU(hi, tsc, tmp);
+        as.MUL(tsc, tsc, tmp);
+        as.SRLI(tsc, tsc, 32);
+        as.SLLI(hi, hi, 32);
+        as.OR(tsc, tsc, hi);
+        rec.popScratch();
+        rec.popScratch();
+    } else if (g_config.rdtsc_scaling) {
         int shift = rdtime_frequency_shift();
         if (shift > 0) {
             biscuit::GPR tmp = rec.scratch();
