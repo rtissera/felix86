@@ -462,9 +462,18 @@ struct Recompiler {
     void cmov(biscuit::GPR dst, biscuit::GPR true_value, biscuit::GPR false_value, biscuit::GPR cond) {
         biscuit::GPR tmp1 = scratch();
         biscuit::GPR tmp2 = scratch();
-        as.CZERO_NEZ(tmp1, false_value, cond);
-        as.CZERO_EQZ(tmp2, true_value, cond);
-        as.OR(dst, tmp1, tmp2);
+        if (Extensions::Zicond) {
+            as.CZERO_NEZ(tmp1, false_value, cond);
+            as.CZERO_EQZ(tmp2, true_value, cond);
+            as.OR(dst, tmp1, tmp2);
+        } else {
+            // false ^ ((true ^ false) & mask), mask all ones when cond != 0
+            as.SNEZ(tmp1, cond);
+            as.NEG(tmp1, tmp1);
+            as.XOR(tmp2, true_value, false_value);
+            as.AND(tmp2, tmp2, tmp1);
+            as.XOR(dst, false_value, tmp2);
+        }
         popScratch();
         popScratch();
     }
