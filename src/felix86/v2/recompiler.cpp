@@ -29,6 +29,7 @@
 #include "felix86/v2/handlers.hpp"
 #include "felix86/v2/optimizer.hpp"
 #include "felix86/v2/recompiler.hpp"
+#include "felix86/embed/embed.h"
 #include "fmt/format.h"
 
 // Some instructions modify the flags conditionally or sometimes they don't modify them at all.
@@ -140,12 +141,15 @@ static BlockEnd get_block_end(const ZydisDecodedInstruction& instruction, bool m
     end.illegal = always_faults(mnemonic) || !Handlers::isImplemented(mnemonic) || is_mov_control_or_debug(instruction) ||
                   (mnemonic == ZYDIS_MNEMONIC_SYSCALL && mode32) || mnemonic == ZYDIS_MNEMONIC_INT1 ||
                   (mnemonic == ZYDIS_MNEMONIC_INT && vector != 3 && vector != 0x80);
+    if (g_embed && f86e_sysop_kind(instruction, nullptr, Handlers::isImplemented(mnemonic)) != F86E_SYSOP_NONE) {
+        end.illegal = true; // a system op: back to the host, the block ends
+    }
     return end;
 }
 
 static u64 invlpg_data_size(const ZydisDecodedInstruction& instruction, const ZydisDecodedOperand* operands, u64 rip) {
-    if (instruction.mnemonic != ZYDIS_MNEMONIC_INVLPG) {
-        return 0;
+    if (instruction.mnemonic != ZYDIS_MNEMONIC_INVLPG || g_embed) {
+        return 0; // (embedded: INVLPG is the guest's, not felix86's thunk opcode)
     }
 
     ASSERT(operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY);
@@ -683,6 +687,9 @@ SequenceResult Recompiler::compileSequence(bool mode32, u64 rip, u64* protect_en
     // Also, this means that when a signal returns it will find a compiled block instead of needing to compile a new one
     // TODO: insert safepoints within the block every N instructions, needs to flushx87 too
     insertSafepoint();
+    if (g_embed) {
+        emitEmbedInterruptCheck(start_rip);
+    }
 
     Label expected_bytes;
     if (is_self_validating) {
@@ -987,6 +994,14 @@ void Recompiler::compileInstruction(ZydisDecodedInstruction& instruction, ZydisD
 
     if (g_config.no_sse4_2 && (instruction.meta.isa_set == ZYDIS_ISA_SET_SSE4)) {
         ERROR("SSE4.2 instruction %s at %016lx when FELIX86_NO_SSE4_2 is enabled", ZydisMnemonicGetString(mnemonic), rip);
+    }
+
+    if (g_embed) {
+        const uint32_t kind = f86e_sysop_kind(instruction, operands, Handlers::isImplemented(mnemonic));
+        if (kind != F86E_SYSOP_NONE) {
+            emitEmbedSysop(kind, rip, instruction.length);
+            return;
+        }
     }
 
     compile_state.lock_handled = false;
@@ -4290,4 +4305,49 @@ void Recompiler::addressCacheLookup(biscuit::GPR guest_address, void on_hit(Asse
     CommonEmit::addressCacheLookup(as, compile_state.scratches, guest_address, on_hit, mode32, use_ra);
     compile_state.cached_lea = x0;
     compile_state.cached_lea_operand = nullptr;
+}
+
+void Recompiler::embedSetRipreg(u64 rip) {
+    const u64 offset = rip - getCurrentRipregValue();
+    if (offset != 0) {
+        setCurrentRipregValue(getCurrentRipregValue() + offset);
+        addi(Allocations::RIP(), Allocations::RIP(), offset);
+    }
+}
+
+void Recompiler::embedCallSysop(u32 kind, u32 length) {
+    writebackState();
+    as.MV(a0, Allocations::threadStatePointer());
+    as.LI(a1, kind | (length << 8));
+    CommonEmit::call(as, (u64)felix86_embed_sysop, relocatable);
+    restoreState();
+    backToDispatcher(compile_state.mode32, false, false);
+}
+
+void Recompiler::emitEmbedSysop(u32 kind, u64 rip, u32 length) {
+    embedSetRipreg(rip); // EIP at the instruction: the host sets the one to resume at
+    if (kind == F86E_SYSOP_HLT) {
+        writebackState();
+        as.MV(a0, sp);
+        callPointer(offsetof(ThreadState, felix86_exit_dispatcher));
+        return;
+    }
+    embedCallSysop(kind, length);
+}
+
+void Recompiler::emitEmbedInterruptCheck(u64 block_rip) {
+    // the stub is on a path of its own: the block's compile state goes on
+    // from before it
+    const auto saved_block_state = compile_state.block_state;
+    const u64 saved_ripreg = getCurrentRipregValue();
+    biscuit::GPR pending = scratch();
+    biscuit::Label run;
+    as.LBU(pending, offsetof(ThreadState, embed_irq), Allocations::threadStatePointer());
+    as.BEQZ(pending, &run);
+    popScratch();
+    embedSetRipreg(block_rip);
+    embedCallSysop(F86E_SYSOP_INTERRUPT, 0);
+    as.Bind(&run);
+    compile_state.block_state = saved_block_state;
+    setCurrentRipregValue(saved_ripreg);
 }

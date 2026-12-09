@@ -290,6 +290,7 @@ struct ThreadState {
     bool ac_bit{};    // this is checked by Java to see if it's i386 or not
     bool pending_cache_clear{};
     bool sigreturned{};
+    u8 embed_irq{}; // embed.h: an interrupt requested, tested at block entry
     SingleStepMode single_step_mode = SingleStepMode::None;
 
     u32 robust_list{};
@@ -580,3 +581,4 @@ struct ThreadState {
 };
 
 static_assert(offsetof(ThreadState, unaligned_atomics_counter) < 2048);
+static_assert(offsetof(ThreadState, embed_irq) < 2048);

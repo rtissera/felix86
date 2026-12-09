@@ -647,6 +647,12 @@ struct Recompiler {
         }
     }
 
+    // embed.h: system ops and the interrupt request
+    void emitEmbedSysop(u32 kind, u64 rip, u32 length);
+    void emitEmbedInterruptCheck(u64 block_rip);
+    void embedSetRipreg(u64 rip);
+    void embedCallSysop(u32 kind, u32 length);
+
     void callSyscallThunk() {
         ASSERT(ScratchAllocator::isScratch(t4));
         as.LD(t4, offsetof(felix86_frame, syscall_thunk_ptr), sp);

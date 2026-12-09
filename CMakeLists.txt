@@ -209,6 +209,7 @@ set(FELIX86_V2_SOURCES
     src/felix86/v2/recompiler.cpp
     src/felix86/v2/handlers.cpp
     src/felix86/v2/optimizer.cpp
+    src/felix86/embed/embed.cpp
 )
 
 set(FELIX86_CORE_SOURCES
@@ -274,6 +275,10 @@ endif()
 add_executable(felix86)
 target_sources(felix86 PRIVATE src/felix86/main.cpp)
 target_link_libraries(felix86 PRIVATE felix86_core)
+
+# felix86 embedded as a system emulator's guest CPU (src/felix86/embed)
+add_executable(felix86_embed_test src/felix86/embed/embed_test.cpp)
+target_link_libraries(felix86_embed_test PRIVATE felix86_core)
 
 # If custom glibc is installed you can use these environment variables to patch the executable
 # This is helpful for developers to automatically patch felix86 after building
