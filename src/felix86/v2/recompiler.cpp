@@ -4328,7 +4328,7 @@ void Recompiler::embedCallSysop(u32 kind, u32 length) {
     writebackState();
     as.MV(a0, Allocations::threadStatePointer());
     as.LI(a1, kind | (length << 8));
-    CommonEmit::call(as, (u64)felix86_embed_sysop, relocatable);
+    CommonEmit::call(as, (u64)felix86_embed_sysop, true); // blocks are assembled elsewhere, then copied
     restoreState();
     backToDispatcher(compile_state.mode32, false, false);
 }
