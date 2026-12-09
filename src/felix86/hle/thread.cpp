@@ -24,11 +24,17 @@
 #include "felix86/hle/thread.hpp"
 #include "felix86/v2/recompiler.hpp"
 
+#ifdef FELIX86_JEMALLOC
 extern "C" {
 void je_jemalloc_prefork();
 void je_jemalloc_postfork_parent();
 void je_jemalloc_postfork_child();
 }
+#else
+static void je_jemalloc_prefork() {}
+static void je_jemalloc_postfork_parent() {}
+static void je_jemalloc_postfork_child() {}
+#endif
 
 constexpr static size_t host_stack_size = 8 * 1024 * 1024;
 

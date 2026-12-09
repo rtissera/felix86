@@ -26,7 +26,7 @@ if (NOT DEFINED pre_configure_dir)
 endif()
 
 if (NOT DEFINED post_configure_dir)
-    set(post_configure_dir ${CMAKE_BINARY_DIR}/generated)
+    set(post_configure_dir ${PROJECT_BINARY_DIR}/generated)
 endif()
 
 set(pre_configure_file ${pre_configure_dir}/git_version.cpp.in)
@@ -64,8 +64,8 @@ function(CheckGitSetup)
         -P ${CMAKE_CURRENT_LIST_DIR}/CheckGit.cmake
         BYPRODUCTS ${post_configure_file})
 
-    add_library(git_version ${CMAKE_BINARY_DIR}/generated/git_version.cpp)
-    target_include_directories(git_version PUBLIC ${CMAKE_BINARY_DIR}/generated)
+    add_library(git_version ${PROJECT_BINARY_DIR}/generated/git_version.cpp)
+    target_include_directories(git_version PUBLIC ${PROJECT_BINARY_DIR}/generated)
     add_dependencies(git_version AlwaysCheckGit)
 
     CheckGitVersion()
