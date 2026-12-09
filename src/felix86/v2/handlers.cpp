@@ -125,6 +125,27 @@ static void EmitGP(Assembler& as) {
     as.C_UNDEF();
 }
 
+// Zicond's CZERO.EQZ / CZERO.NEZ, or (no Zicond: RVA22 + V hosts) a mask
+static void czero(Recompiler& rec, Assembler& as, biscuit::GPR rd, biscuit::GPR rs, biscuit::GPR c, bool nez) {
+    if (Extensions::Zicond) {
+        if (nez) {
+            as.CZERO_NEZ(rd, rs, c);
+        } else {
+            as.CZERO_EQZ(rd, rs, c);
+        }
+        return;
+    }
+    biscuit::GPR m = rec.scratch();
+    if (nez) {
+        as.SEQZ(m, c);
+    } else {
+        as.SNEZ(m, c);
+    }
+    as.NEG(m, m);
+    as.AND(rd, rs, m);
+    rec.popScratch();
+}
+
 static void EmitDivideError(Assembler& as) {
     as.SD(x0, 0, x0);
     as.SLTIU(x0, x0, FELIX86_HINT_DIVZERO);
@@ -145,9 +166,9 @@ static void CMOV(Recompiler& rec, u64 rip, Assembler& as, ZydisDecodedInstructio
         as.XOR(diff, dst, src);
         as.ZEXTH(diff, diff);
         if (needs_invert) {
-            as.CZERO_NEZ(diff, diff, cond);
+            czero(rec, as, diff, diff, cond, true);
         } else {
-            as.CZERO_EQZ(diff, diff, cond);
+            czero(rec, as, diff, diff, cond, false);
         }
         as.XOR(dst, dst, diff);
         rec.markGPR(&operands[0]);
@@ -161,8 +182,8 @@ static void CMOV(Recompiler& rec, u64 rip, Assembler& as, ZydisDecodedInstructio
     if (needs_invert) {
         std::swap(dst, src);
     }
-    as.CZERO_NEZ(tmp1, dst, cond);
-    as.CZERO_EQZ(tmp2, src, cond);
+    czero(rec, as, tmp1, dst, cond, true);
+    czero(rec, as, tmp2, src, cond, false);
     as.OR(result, tmp1, tmp2);
 
     rec.setGPR(&operands[0], result, std::max(rec.knownZextWidth(operands[0]), rec.knownZextWidth(operands[1])));
@@ -8818,7 +8839,7 @@ FAST_HANDLE(BEXTR) {
     // If len > size, set mask to all ones
     as.SLTIU(condition, len, operands[0].size);
     as.LI(result, -1);
-    as.CZERO_NEZ(result, result, condition);
+    czero(rec, as, result, result, condition, true);
     as.OR(mask, mask, result);
 
     as.SRL(result, src, start);
@@ -8826,7 +8847,7 @@ FAST_HANDLE(BEXTR) {
 
     // If start > size, zero the result
     as.SLTIU(condition, start, operands[0].size);
-    as.CZERO_EQZ(result, result, condition);
+    czero(rec, as, result, result, condition, false);
 
     rec.popScratch();
     rec.popScratch();
@@ -9086,7 +9107,7 @@ FAST_HANDLE(BZHI) {
     as.NEG(neg_shift, temp);
     as.SLL(result, result, neg_shift);
     as.SRL(result, result, neg_shift);
-    as.CZERO_EQZ(result, result, temp); // if it's 0 we just clear the register
+    czero(rec, as, result, result, temp, false); // if it's 0 we just clear the register
     as.Bind(&no_zero);
     rec.popScratch();
     if (rec.shouldEmitFlag(rip, X86_REF_CF)) {
