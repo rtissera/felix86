@@ -14165,7 +14165,10 @@ FAST_HANDLE(FFREE) {
 }
 
 FAST_HANDLE(FFREEP) {
-    ERROR("FFREEP is unimplemented for reduced precision");
+    // the tag and TOP in memory: nothing cached may write them back later
+    rec.flushX87();
+    fast_FFREE_impl(rec, as, state, rip, instruction, operands);
+    rec.popX87();
 }
 
 FAST_HANDLE(FPREM) {
@@ -14184,11 +14187,21 @@ FAST_HANDLE(FXTRACT) {
 }
 
 FAST_HANDLE(FINCSTP) {
-    ERROR("FINCSTP is unimplemented for reduced precision");
+    rec.flushX87();
+    biscuit::GPR top = rec.getTOP();
+    as.ADDI(top, top, 1);
+    as.ANDI(top, top, 0b111);
+    rec.setTOP(top);
+    rec.popScratch();
 }
 
 FAST_HANDLE(FDECSTP) {
-    ERROR("FDECSTP is unimplemented for reduced precision");
+    rec.flushX87();
+    biscuit::GPR top = rec.getTOP();
+    as.ADDI(top, top, -1);
+    as.ANDI(top, top, 0b111);
+    rec.setTOP(top);
+    rec.popScratch();
 }
 
 FAST_HANDLE(F2XM1) {
