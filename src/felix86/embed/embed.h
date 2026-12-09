@@ -77,6 +77,9 @@ typedef struct F86eConfig {
     // rdtime's frequency in Hz (0: the kernel's, from hwprobe or the device
     // tree)
     uint64_t timebase_hz;
+    // What SIDT and SGDT store
+    uint32_t idt_base, gdt_base;
+    uint16_t idt_limit, gdt_limit;
 } F86eConfig;
 
 // Once per process, before any CPU. False: the host lacks rv64gv_zba_zbb_zbs,
@@ -102,6 +105,26 @@ void f86e_set_fs_base(F86eCpu* cpu, uint32_t base);
 // entry and keeps doing so until f86e_clear_interrupt
 void f86e_request_interrupt(F86eCpu* cpu);
 void f86e_clear_interrupt(F86eCpu* cpu);
+
+// The guest's 8 GPRs (x86 order, 64-bit slots, low 32 bits used) and EIP
+// in place, for code that moves all of them at once
+uint64_t* f86e_gprs(F86eCpu* cpu);
+uint64_t* f86e_rip(F86eCpu* cpu);
+
+// The FPU and SSE state as felix86 holds it. x87 / MMX registers by
+// physical number (ST(i) is regs[(TOP + i) & 7]): with the reduced x87 a
+// double's bits in [0], else the 80-bit value; MMX values in [0]. TOP in
+// sw bits 11-13, tw abridged (a bit per physical register).
+typedef struct F86eFpu {
+    uint64_t regs[8][2];
+    uint64_t xmm[8][2];
+    uint32_t mxcsr;
+    uint16_t cw, sw;
+    uint8_t tw;
+} F86eFpu;
+void f86e_fpu(const F86eCpu* cpu, F86eFpu* fpu);
+// (registers taken as x87 values: felix86 keeps them as they are either way)
+void f86e_set_fpu(F86eCpu* cpu, const F86eFpu* fpu);
 
 // The x87, MMX and SSE state as FXSAVE's 512-byte image (32-bit format:
 // XMM0-7), for savestates. With the reduced x87, a nonzero byte 464 (an area
@@ -163,6 +186,7 @@ bool f86e_hooked(uint64_t rip);
 // RDTSC = (rdtime - offset) * this >> 32, 0 without F86eConfig::tsc_hz
 uint64_t f86e_tsc_ratio_q32();
 bool f86e_x87_single_on();
+void f86e_descriptor_table(bool gdt, uint64_t* base, uint64_t* limit);
 
 extern bool g_embed;
 

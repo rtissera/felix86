@@ -124,6 +124,43 @@ void f86e_clear_interrupt(F86eCpu* cpu) {
     __atomic_store_n(&S(cpu)->embed_irq, 0, __ATOMIC_RELEASE);
 }
 
+uint64_t* f86e_gprs(F86eCpu* cpu) {
+    return S(cpu)->ctx.gprs;
+}
+
+uint64_t* f86e_rip(F86eCpu* cpu) {
+    return &S(cpu)->ctx.rip;
+}
+
+void f86e_fpu(const F86eCpu* cpu, F86eFpu* fpu) {
+    const UserContext& ctx = S(cpu)->ctx;
+    memset(fpu, 0, sizeof(*fpu));
+    for (int i = 0; i < 8; i++) {
+        memcpy(fpu->regs[i], &ctx.st[i], sizeof(Float80));
+        memcpy(fpu->xmm[i], &ctx.xmm[i], 16);
+    }
+    fpu->mxcsr = ctx.mxcsr;
+    fpu->cw = ctx.fpu_cw;
+    fpu->sw = (u16)((ctx.fpu_top << 11) | (ctx.fpu_sw & ~(7 << 11)));
+    fpu->tw = ctx.fpu_tw;
+}
+
+void f86e_set_fpu(F86eCpu* cpu, const F86eFpu* fpu) {
+    UserContext& ctx = S(cpu)->ctx;
+    for (int i = 0; i < 8; i++) {
+        memcpy(&ctx.st[i], fpu->regs[i], sizeof(Float80));
+        memcpy(&ctx.xmm[i], fpu->xmm[i], 16);
+    }
+    ctx.mxcsr = fpu->mxcsr;
+    ctx.rmode_sse = rounding_mode(x86RoundingMode((ctx.mxcsr >> 13) & 3));
+    ctx.fpu_cw = fpu->cw;
+    ctx.rmode_x87 = rounding_mode(x86RoundingMode((ctx.fpu_cw >> 10) & 3));
+    ctx.fpu_sw = fpu->sw;
+    ctx.fpu_top = (fpu->sw >> 11) & 7;
+    ctx.fpu_tw = fpu->tw;
+    ctx.x87_state = x87State::x87;
+}
+
 void f86e_fxsave(const F86eCpu* cpu, void* area) {
     const UserContext& ctx = S(cpu)->ctx;
     memset(area, 0, sizeof(fxsave_frame));
@@ -293,6 +330,11 @@ void f86e_x87_single_restore(void) {
     }
 }
 
+void f86e_descriptor_table(bool gdt, uint64_t* base, uint64_t* limit) {
+    *base = gdt ? s_config.gdt_base : s_config.idt_base;
+    *limit = gdt ? s_config.gdt_limit : s_config.idt_limit;
+}
+
 bool f86e_x87_single_on() {
     return s_x87_single.load(std::memory_order_relaxed);
 }
@@ -382,8 +424,6 @@ uint32_t f86e_sysop_kind(const ZydisDecodedInstruction& instruction, const Zydis
     case ZYDIS_MNEMONIC_SYSRET:
     case ZYDIS_MNEMONIC_SWAPGS:
     case ZYDIS_MNEMONIC_XSETBV:
-    case ZYDIS_MNEMONIC_SGDT:
-    case ZYDIS_MNEMONIC_SIDT:
     case ZYDIS_MNEMONIC_STR:
     case ZYDIS_MNEMONIC_SLDT:
         return F86E_SYSOP_OTHER;
